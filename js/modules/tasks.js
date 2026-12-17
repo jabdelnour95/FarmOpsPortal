@@ -1,5 +1,6 @@
 import { show } from './navigation.js';
 import { state } from './state.js';
+import { authenticatedFetch } from './auth.js';
 
 const API = 'https://tierramor-api.jabdelnour95.workers.dev';
 
@@ -24,15 +25,6 @@ const TASK_TARGETS = {
       salida: { label: 'Registrar Salida' },
     },
   },
-  vivero: {
-    label: 'Vivero',
-    forms: {
-      entrada: { label: 'Entrada de Materia Prima' },
-      sustrato: { label: 'Preparar Sustrato' },
-      llenado: { label: 'Llenar Bolsas / Macetas' },
-      'crear-lote': { label: 'Crear Lote' },
-    },
-  },
 };
 
 const RECURRENCE_LABELS = {
@@ -55,7 +47,7 @@ async function _api(path, method = 'GET', body = null) {
     },
   };
   if (body !== null) opts.body = JSON.stringify(body);
-  const res = await fetch(`${API}${path}`, opts);
+  const res = await authenticatedFetch(`${API}${path}`, opts);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error?.message || `Error ${res.status}`);
   return data;
@@ -147,17 +139,21 @@ export async function renderHomeTasks() {
 
   try {
     if (_isAdmin()) {
-      const [pending, completed] = await Promise.all([
+      const [pending, completed, mine] = await Promise.all([
         _loadTaskRows('pending', 'all'),
         _loadTaskRows('completed', 'all'),
+        _loadTaskRows('pending', 'mine'),
       ]);
       _homePendingRows = pending;
       _homeCompletedRows = completed;
-      const preview = pending.slice(0, 3).map((task, idx) => _taskCard(task, idx, { showAssignee: true })).join('')
+      _taskRows = mine;
+      const ownPreview = mine.slice(0, 3).map((task, idx) => _taskCard(task, idx, { showAction: true })).join('');
+      const teamPreview = pending.filter(task => task.assigned_to !== state.currentUser.id).slice(0, 3).map((task, idx) => _taskCard(task, idx + mine.length, { showAssignee: true })).join('');
+      const preview = (ownPreview || teamPreview)
         || `<div style="font-size:.78rem;font-family:sans-serif;color:var(--tm);font-style:italic;">No hay tareas pendientes.</div>`;
       _taskPanelShell(
         'Centro de tareas',
-        `${pending.length} pendiente(s) · ${completed.length} completada(s)`,
+        `${mine.length ? `${mine.length} propia(s) pendiente(s) · ` : ''}${pending.length} pendiente(s) · ${completed.length} completada(s)`,
         `${preview}
          <div style="display:flex;gap:.55rem;margin-top:.75rem;">
            <button class="btn-sub green" style="margin:0;flex:1;padding:.6rem .75rem;font-size:.8rem;" onclick="openTaskCreateForm()">Asignar tarea</button>
@@ -209,7 +205,7 @@ export async function openTaskCenter(status = 'pending') {
       ? rows.map((task, idx) => _taskCard(task, idx, {
           showAssignee: _isAdmin(),
           showAssignedBy: false,
-          showAction: !_isAdmin() && task.status === 'pending',
+      showAction: task.assigned_to === state.currentUser?.id && task.status === 'pending',
           showManage: _isAdmin(),
         })).join('')
       : `<div style="font-size:.8rem;font-family:sans-serif;color:var(--tm);font-style:italic;">No hay tareas en esta vista.</div>`;
@@ -232,7 +228,7 @@ function _formOptions(moduleKey) {
 
 async function _loadAssignableUsers() {
   const rows = await _api('/api/users');
-  return (rows || []).filter(u => u.role !== 'admin');
+  return (rows || []).filter(u => u.active !== false);
 }
 
 export async function openTaskCreateForm() {
@@ -250,10 +246,10 @@ export async function openTaskCreateForm() {
     const today = new Date().toISOString().slice(0, 10);
 
     document.getElementById('conbody').innerHTML = `
-      <div style="font-size:.78rem;font-family:sans-serif;color:var(--tm);margin-bottom:1rem;">Asigná una tarea a una o más personas no-admin. Cada persona completa su propia tarea y, si es recurrente, recibe su siguiente instancia al completarla.</div>
+      <div style="font-size:.78rem;font-family:sans-serif;color:var(--tm);margin-bottom:1rem;">Asigná una tarea a una o más personas. Cada persona completa su propia tarea y, si es recurrente, recibe su siguiente instancia al completarla.</div>
       <div class="fg"><label>Título</label><input type="text" id="task-title" placeholder="Ej: Revisar camas de Huerta norte"></div>
       <div class="fg"><label>Descripción</label><textarea id="task-description" placeholder="Detalle adicional para la persona responsable..." style="width:100%;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;padding:.7rem .85rem;font-size:.9rem;font-family:sans-serif;color:var(--brown);outline:none;resize:none;height:88px;line-height:1.5;"></textarea></div>
-      <div class="fg"><label>Asignada a</label><div style="max-height:13rem;overflow:auto;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;padding:0 .7rem;">${userOpts || '<div style="padding:.7rem 0;font-size:.8rem;font-family:sans-serif;color:var(--tm);">No hay colaboradores no-admin disponibles.</div>'}</div><div style="font-size:.7rem;font-family:sans-serif;color:var(--tm);margin-top:.3rem;">Seleccioná una o más personas.</div></div>
+      <div class="fg"><label>Asignada a</label><div style="max-height:13rem;overflow:auto;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;padding:0 .7rem;">${userOpts || '<div style="padding:.7rem 0;font-size:.8rem;font-family:sans-serif;color:var(--tm);">No hay personas activas disponibles.</div>'}</div><div style="font-size:.7rem;font-family:sans-serif;color:var(--tm);margin-top:.3rem;">Seleccioná una o más personas.</div></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:.7rem;">
         <div class="fg"><label>Módulo</label><select id="task-module" onchange="window._taskModuleChanged()">${_moduleOptions()}</select></div>
         <div class="fg"><label>Formulario a completar</label><select id="task-form"><option value="">— Elegí el módulo primero —</option></select></div>

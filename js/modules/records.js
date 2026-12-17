@@ -1,4 +1,5 @@
 import { state } from './state.js';
+import { authenticatedFetch } from './auth.js';
 import { show } from './navigation.js';
 import { openFoodForm } from './food.js';
 import { openBioForm } from './bio.js';
@@ -15,7 +16,7 @@ async function _api(path, method = 'GET', body = null) {
     },
   };
   if (body !== null) opts.body = JSON.stringify(body);
-  const res = await fetch(`${API}${path}`, opts);
+  const res = await authenticatedFetch(`${API}${path}`, opts);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error?.message || `Error ${res.status}`);
   return data;

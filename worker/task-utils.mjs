@@ -19,15 +19,6 @@ export const TASK_TARGETS = {
       salida: { label: 'Registrar Salida', record_resource: 'bio.outputs' },
     },
   },
-  vivero: {
-    label: 'Vivero',
-    forms: {
-      entrada: { label: 'Entrada de Materia Prima', record_resource: 'nursery.raw-material-entries' },
-      sustrato: { label: 'Preparar Sustrato', record_resource: 'nursery.substrate-batches' },
-      llenado: { label: 'Llenar Bolsas / Macetas', record_resource: 'nursery.container-fills' },
-      'crear-lote': { label: 'Crear Lote', record_resource: 'nursery.lots' },
-    },
-  },
 };
 
 export function getTaskTarget(moduleKey, formKey) {

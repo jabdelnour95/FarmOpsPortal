@@ -1,5 +1,6 @@
 import { computeNextDueDate, getTaskRecordResource, isValidTaskTarget, normalizeRecurrence, normalizeTaskAssigneeIds } from './task-utils.mjs';
 import { plantingPrimaryBedEmbed } from './planting-selects.mjs';
+import { canAccessDepartment, canReadFarmWorkers, isActiveProfile } from './access-policy.mjs';
 
 /**
  * Tierramor API — Cloudflare Worker
@@ -16,6 +17,7 @@ const ALLOWED_ORIGINS = [
   'https://jabdelnour95.github.io',
   'http://localhost:8080',
 ];
+const DEPARTMENT_ACCESS = { food: 'food_production', bio: 'biofactory' };
 
 // ─── CORS ──────────────────────────────────────────────────────────────────
 
@@ -106,11 +108,16 @@ async function validateJWT(request, env) {
 
     // El JWT de Supabase tiene role="authenticated", no el rol de la app.
     // Fetcheamos el perfil para obtener el rol real (admin / field_worker / kitchen).
-    const profileRes = await sbGet(env, 'profiles', `id=eq.${payload.sub}&select=role`);
+    const profileRes = await sbGet(env, 'profiles', `id=eq.${payload.sub}&select=role,active,profile_departments(department)`);
+    if (!profileRes.ok) return { ok: false, message: 'No se pudo verificar el perfil de acceso' };
     const profiles = await profileRes.json();
-    const appRole = profiles[0]?.role ?? 'field_worker';
+    const profile = profiles[0];
+    if (!isActiveProfile(profile)) {
+      return { ok: false, message: 'Tu cuenta no tiene acceso activo a la aplicación' };
+    }
 
-    return { ok: true, userId: payload.sub, email: payload.email, role: appRole };
+    return { ok: true, userId: payload.sub, email: payload.email, role: profile.role,
+      departments: profile.profile_departments?.map(row => row.department) ?? [] };
   } catch {
     return { ok: false, message: 'Error al validar token' };
   }
@@ -188,6 +195,28 @@ function requireAdmin(request, auth) {
   return null;
 }
 
+function requireDepartment(request, auth, department) {
+  if (!canAccessDepartment(auth, department)) {
+    return errResponse(request, 'FORBIDDEN', 'No tenés permiso para acceder a este módulo', 403);
+  }
+  return null;
+}
+
+function sessionUser(user, profile) {
+  return { id: user.id, email: user.email, profile: {
+    full_name: profile.full_name, role: profile.role,
+    departments: profile.profile_departments?.map(row => row.department) ?? [],
+  }};
+}
+
+async function activeProfileForUser(env, userId) {
+  const profileRes = await sbGet(env, 'profiles', `id=eq.${userId}&select=full_name,role,active,profile_departments(department)&limit=1`);
+  if (!profileRes.ok) return { error: profileRes };
+  const profile = (await profileRes.json())[0];
+  if (!isActiveProfile(profile)) return { profile: null };
+  return { profile };
+}
+
 // ─── AUTH ──────────────────────────────────────────────────────────────────
 
 async function handleAuth(request, env) {
@@ -207,26 +236,14 @@ async function handleAuth(request, env) {
     const data = await res.json();
     if (!res.ok) return errResponse(request, 'UNAUTHORIZED', 'Credenciales inválidas', 401);
 
-    const profileRes = await sbGet(
-      env,
-      'profiles',
-      `id=eq.${data.user.id}&select=full_name,role,profile_departments(department)`,
-    );
-    const profiles = await profileRes.json();
-    const profile = profiles[0];
+    const profileResult = await activeProfileForUser(env, data.user.id);
+    if (profileResult.error) return proxySb(request, profileResult.error);
+    if (!profileResult.profile) return errResponse(request, 'FORBIDDEN', 'Tu cuenta no tiene acceso activo a la aplicación', 403);
 
     return okResponse(request, {
       access_token: data.access_token,
       refresh_token: data.refresh_token,
-      user: {
-        id: data.user.id,
-        email: data.user.email,
-        profile: {
-          full_name: profile?.full_name,
-          role: profile?.role,
-          departments: profile?.profile_departments?.map(d => d.department) ?? [],
-        },
-      },
+      user: sessionUser(data.user, profileResult.profile),
     });
   }
 
@@ -236,7 +253,14 @@ async function handleAuth(request, env) {
     });
     const data = await res.json();
     if (!res.ok) return errResponse(request, 'UNAUTHORIZED', 'Refresh token inválido', 401);
-    return okResponse(request, { access_token: data.access_token, refresh_token: data.refresh_token });
+    const profileResult = await activeProfileForUser(env, data.user.id);
+    if (profileResult.error) return proxySb(request, profileResult.error);
+    if (!profileResult.profile) return errResponse(request, 'FORBIDDEN', 'Tu cuenta no tiene acceso activo a la aplicación', 403);
+    return okResponse(request, {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      user: sessionUser(data.user, profileResult.profile),
+    });
   }
 
   if (action === 'logout') {
@@ -307,6 +331,7 @@ async function handleUsers(request, env, auth) {
 
   if (request.method === 'POST') {
     const body = await request.json();
+    if (!['admin', 'field_worker', 'kitchen'].includes(body.role)) return errResponse(request, 'VALIDATION_ERROR', 'El rol no es válido.', 400);
 
     // Crear usuario en Supabase Auth
     const createRes = await fetch(`${env.SUPABASE_URL}/auth/v1/admin/users`, {
@@ -341,6 +366,26 @@ async function handleUsers(request, env, auth) {
   if (request.method === 'PATCH' && userId) {
     const body = await request.json();
     const { departments, ...profileFields } = body;
+    const allowedFields = ['full_name', 'role', 'active'];
+    if (Object.keys(profileFields).some(field => !allowedFields.includes(field))) {
+      return errResponse(request, 'VALIDATION_ERROR', 'Solo se pueden modificar nombre, rol, estado y departamentos.', 400);
+    }
+    if (profileFields.role && !['admin', 'field_worker', 'kitchen'].includes(profileFields.role)) {
+      return errResponse(request, 'VALIDATION_ERROR', 'El rol no es válido.', 400);
+    }
+    const currentRes = await sbGet(env, 'profiles', `id=eq.${userId}&select=id,role,active&limit=1`);
+    if (!currentRes.ok) return proxySb(request, currentRes);
+    const current = (await currentRes.json())[0];
+    if (!current) return errResponse(request, 'NOT_FOUND', 'Usuario no encontrado.', 404);
+    const removesLastAdmin = current.role === 'admin' && current.active === true
+      && ((profileFields.role && profileFields.role !== 'admin') || profileFields.active === false);
+    if (removesLastAdmin) {
+      const adminsRes = await sbGet(env, 'profiles', 'role=eq.admin&active=eq.true&select=id');
+      if (!adminsRes.ok) return proxySb(request, adminsRes);
+      if ((await adminsRes.json()).length <= 1) {
+        return errResponse(request, 'VALIDATION_ERROR', 'No se puede deshabilitar ni cambiar el rol del último administrador activo.', 400);
+      }
+    }
 
     if (Object.keys(profileFields).length) {
       await sbPatch(env, 'profiles', `id=eq.${userId}`, profileFields);
@@ -390,6 +435,21 @@ async function handleCatalogs(request, env, auth) {
   const table = CATALOG_TABLE[resource];
 
   if (!table) return errResponse(request, 'NOT_FOUND', 'Catálogo no encontrado', 404);
+
+  if (resource.startsWith('nursery-') || resource === 'substrate-types' || resource === 'container-types') {
+    const forbidden = requireAdmin(request, auth); if (forbidden) return forbidden;
+    if (request.method !== 'GET') return errResponse(request, 'GONE', 'Vivero se gestiona en su aplicación independiente.', 410);
+  } else {
+    const department = resource.startsWith('bio-') ? DEPARTMENT_ACCESS.bio : DEPARTMENT_ACCESS.food;
+    // Production consumes finished bio products without managing Biofactory.
+    const sharedBioRead = request.method === 'GET' && resource === 'bio-finished-products'
+      && canAccessDepartment(auth, DEPARTMENT_ACCESS.food);
+    const kitchenCatalogRead = request.method === 'GET' && auth.role === 'kitchen'
+      && ['crops', 'areas'].includes(resource);
+    if (!sharedBioRead && !kitchenCatalogRead) {
+      const forbidden = requireDepartment(request, auth, department); if (forbidden) return forbidden;
+    }
+  }
 
   if (request.method === 'GET') {
     const order = CATALOG_ORDER[resource] ?? 'name.asc';
@@ -516,6 +576,32 @@ async function handleFood(request, env, auth) {
   const resource = segments[2];
   const itemId = segments[3];
   const action = segments[4];
+  const kitchenRead = auth.role === 'kitchen' && request.method === 'GET' && !action
+    && ['availability', 'kitchen-orders'].includes(resource);
+  const kitchenOrderWrite = auth.role === 'kitchen' && resource === 'kitchen-orders';
+  if (!kitchenRead && !kitchenOrderWrite) {
+    const forbidden = requireDepartment(request, auth, DEPARTMENT_ACCESS.food); if (forbidden) return forbidden;
+  }
+
+  if (resource === 'kitchen-orders') {
+    if (action === 'confirm') {
+      return errResponse(request, 'GONE', 'El pedido no requiere confirmación previa de cantidades.', 410);
+    }
+    if (request.method === 'GET' && !action) {
+      const filter = itemId ? `id=eq.${encodeURIComponent(itemId)}&` : '';
+      return proxySb(request, await sbGet(env, 'kitchen_orders', `${filter}select=*,kitchen_order_items(*)&order=created_at.desc`));
+    }
+    if (auth.role !== 'kitchen' && auth.role !== 'admin') {
+      return errResponse(request, 'FORBIDDEN', 'Solo Cocina puede registrar pedidos.', 403);
+    }
+    // Until the transactional order flow exists, never persist a header alone.
+    return errResponse(request, 'NOT_IMPLEMENTED', 'El registro de pedidos estará disponible en la próxima etapa.', 501);
+  }
+
+  if (resource === 'invoices') {
+    const forbidden = requireAdmin(request, auth); if (forbidden) return forbidden;
+    if (request.method !== 'GET') return errResponse(request, 'FORBIDDEN', 'La valoración se genera desde la cosecha y es de solo lectura.', 403);
+  }
 
   // ── planting lots: worker forms can list active lots; detail is admin-only.
   if (resource === 'planting-lots') {
@@ -719,12 +805,6 @@ async function handleFood(request, env, auth) {
     return proxySb(request, res);
   }
 
-  // ── kitchen-orders/:id/confirm
-  if (resource === 'kitchen-orders' && action === 'confirm' && request.method === 'PATCH') {
-    const res = await sbPatch(env, 'kitchen_orders', `id=eq.${itemId}`, { status: 'confirmed' });
-    return proxySb(request, res);
-  }
-
   // ── availability (create with items array) — must come before generic FOOD_TABLE handler
   if (resource === 'availability' && !itemId && request.method === 'POST') {
     const { items = [], ...fields } = await request.json();
@@ -783,7 +863,9 @@ async function handleFood(request, env, auth) {
       const select = resource === 'availability'
         ? 'select=*,weekly_availability_items(*)&'
         : (FOOD_LIST_SELECT[resource] || '');
-      const res = await sbGet(env, table, `${select}order=created_at.desc`);
+      const visibility = auth.role === 'kitchen' ? 'status=eq.published&' : '';
+      const filter = itemId ? `id=eq.${encodeURIComponent(itemId)}&` : '';
+      const res = await sbGet(env, table, `${select}${visibility}${filter}order=created_at.desc`);
       return proxySb(request, res);
     }
     if (request.method === 'POST') {
@@ -813,6 +895,7 @@ async function handleFood(request, env, auth) {
 // ─── BIOFACTORY ────────────────────────────────────────────────────────────
 
 async function handleBio(request, env, auth) {
+  const forbidden = requireDepartment(request, auth, DEPARTMENT_ACCESS.bio); if (forbidden) return forbidden;
   const segments = new URL(request.url).pathname.split('/').filter(Boolean);
   const resource = segments[2];
   const itemId = segments[3];
@@ -963,6 +1046,10 @@ const NURSERY_LOT_SUB = {
 };
 
 async function handleNursery(request, env, auth) {
+  const forbidden = requireAdmin(request, auth); if (forbidden) return forbidden;
+  if (request.method !== 'GET') {
+    return errResponse(request, 'GONE', 'Vivero se gestiona en su aplicación independiente; los registros históricos son de solo lectura aquí.', 410);
+  }
   const segments = new URL(request.url).pathname.split('/').filter(Boolean);
   const resource = segments[2];
   const itemId = segments[3];
@@ -1166,6 +1253,11 @@ async function handleInventory(request, env, auth) {
   const resource = new URL(request.url).pathname.split('/').filter(Boolean)[2];
   const view = INVENTORY_VIEW[resource];
   if (!view) return errResponse(request, 'NOT_FOUND', 'Vista de inventario no encontrada', 404);
+  if (resource.startsWith('bio-')) {
+    const forbidden = requireDepartment(request, auth, DEPARTMENT_ACCESS.bio); if (forbidden) return forbidden;
+  } else {
+    const forbidden = requireAdmin(request, auth); if (forbidden) return forbidden;
+  }
   const res = await sbGet(env, view, 'order=name.asc');
   return proxySb(request, res);
 }
@@ -1203,7 +1295,7 @@ async function handleTasks(request, env, auth) {
 
   if (!itemId && request.method === 'GET') {
     const requestedScope = url.searchParams.get('scope') || 'mine';
-    const scope = auth.role === 'admin' ? requestedScope : 'mine';
+    const scope = auth.role === 'admin' && ['all', 'mine'].includes(requestedScope) ? requestedScope : 'mine';
     const status = url.searchParams.get('status') || 'pending';
     const filters = [];
 
@@ -1227,14 +1319,14 @@ async function handleTasks(request, env, auth) {
     if (validationError) return errResponse(request, 'VALIDATION_ERROR', validationError, 400);
 
     const assigneeIds = normalizeTaskAssigneeIds(body.assigned_to);
-    const assigneeRes = await sbGet(env, 'profiles', `id=in.(${assigneeIds.join(',')})&select=id,role`);
+    const assigneeRes = await sbGet(env, 'profiles', `id=in.(${assigneeIds.join(',')})&select=id,active`);
     if (!assigneeRes.ok) return proxySb(request, assigneeRes);
     const assignees = await assigneeRes.json();
     if (assignees.length !== assigneeIds.length) {
       return errResponse(request, 'VALIDATION_ERROR', 'Una de las personas asignadas no existe.', 400);
     }
-    if (assignees.some(assignee => assignee.role === 'admin')) {
-      return errResponse(request, 'VALIDATION_ERROR', 'Las tareas deben asignarse a cuentas no-admin.', 400);
+    if (assignees.some(assignee => assignee.active !== true)) {
+      return errResponse(request, 'VALIDATION_ERROR', 'No se puede asignar una tarea a una cuenta inactiva.', 400);
     }
 
     const recurrence = normalizeRecurrence(body.recurrence || 'none');
@@ -1270,12 +1362,12 @@ async function handleTasks(request, env, auth) {
     if (assigneeIds.length !== 1) {
       return errResponse(request, 'VALIDATION_ERROR', 'Una tarea existente solo puede tener una persona asignada.', 400);
     }
-    const assigneeRes = await sbGet(env, 'profiles', `id=eq.${assigneeIds[0]}&select=id,role&limit=1`);
+    const assigneeRes = await sbGet(env, 'profiles', `id=eq.${assigneeIds[0]}&select=id,active&limit=1`);
     if (!assigneeRes.ok) return proxySb(request, assigneeRes);
     const assignee = (await assigneeRes.json())[0];
     if (!assignee) return errResponse(request, 'VALIDATION_ERROR', 'La persona asignada no existe.', 400);
-    if (assignee.role === 'admin') {
-      return errResponse(request, 'VALIDATION_ERROR', 'Las tareas deben asignarse a cuentas no-admin.', 400);
+    if (assignee.active !== true) {
+      return errResponse(request, 'VALIDATION_ERROR', 'No se puede asignar una tarea a una cuenta inactiva.', 400);
     }
 
     const recurrence = normalizeRecurrence(body.recurrence || 'none');
@@ -1315,7 +1407,7 @@ async function handleTasks(request, env, auth) {
     const currentRows = await currentRes.json();
     const task = currentRows[0];
     if (!task) return errResponse(request, 'NOT_FOUND', 'Tarea no encontrada', 404);
-    if (auth.role !== 'admin' && task.assigned_to !== auth.userId) {
+    if (task.assigned_to !== auth.userId) {
       return errResponse(request, 'FORBIDDEN', 'Solo la persona asignada puede completar esta tarea', 403);
     }
     if (task.status !== 'pending') {
@@ -1371,6 +1463,8 @@ async function handleFarmWorkers(request, env, auth) {
   if (request.method !== 'GET') {
     return errResponse(request, 'METHOD_NOT_ALLOWED', 'Método no permitido', 405);
   }
+  const canRead = canReadFarmWorkers(auth);
+  if (!canRead) return errResponse(request, 'FORBIDDEN', 'No tenés permiso para consultar el equipo de Finca', 403);
   const res = await sbGet(env, 'farm_workers', 'active=eq.true&order=name.asc');
   return proxySb(request, res);
 }
@@ -1501,6 +1595,12 @@ async function handlePhotos(request, env, auth) {
   }
 
   const department = String(formData.get('department') ?? 'general').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const forbidden = department === DEPARTMENT_ACCESS.food
+    ? requireDepartment(request, auth, DEPARTMENT_ACCESS.food)
+    : department === DEPARTMENT_ACCESS.bio
+      ? requireDepartment(request, auth, DEPARTMENT_ACCESS.bio)
+      : errResponse(request, 'FORBIDDEN', 'El departamento de la foto no está habilitado.', 403);
+  if (forbidden) return forbidden;
   const recordType = String(formData.get('record_type') ?? 'photo').replace(/[^a-zA-Z0-9_-]/g, '_');
   const recordDate = String(formData.get('record_date') ?? new Date().toISOString().slice(0, 10));
   const ext = (file.name?.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';

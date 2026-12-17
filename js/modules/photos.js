@@ -1,4 +1,5 @@
 import { state } from './state.js';
+import { authenticatedFetch } from './auth.js';
 
 const API = 'https://tierramor-api.jabdelnour95.workers.dev';
 
@@ -91,7 +92,7 @@ export async function uploadPhotoGroup(groupId, department, recordType, recordDa
     fd.append('record_type', recordType);
     fd.append('record_date', recordDate || new Date().toISOString().slice(0, 10));
 
-    const res = await fetch(`${API}/api/photos/upload`, {
+    const res = await authenticatedFetch(`${API}/api/photos/upload`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${state.accessToken}` },
       body: fd,
