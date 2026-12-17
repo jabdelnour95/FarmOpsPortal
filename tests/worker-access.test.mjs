@@ -66,12 +66,11 @@ test('shared bio catalog does not grant raw stock, bio writes or catalog writes'
   assert.equal(api.calls.length, 0, 'denied routes must not call data storage');
 });
 
-test('Production reads kitchen orders but cannot create or confirm one', async t => {
+test('Production reads kitchen orders but cannot create one', async t => {
   const api = await harness(t, production);
   assert.equal((await api.request('/api/food/kitchen-orders')).status, 200);
   const count = api.calls.length;
   assert.equal((await api.request('/api/food/kitchen-orders', 'POST', { created_by: 'someone-else' })).status, 403);
-  assert.equal((await api.request('/api/food/kitchen-orders/order-a/confirm', 'PATCH', {})).status, 410);
   assert.equal(api.calls.length, count);
 });
 
@@ -91,10 +90,40 @@ test('Kitchen reads only published availability and its own circuit', async t =>
   assert.equal((await api.request('/api/food/availability/week-a/publish', 'PATCH', {})).status, 403);
 });
 
-test('Kitchen mutation endpoints remain explicitly unavailable until the next stage', async t => {
-  const api = await harness(t, kitchen);
-  assert.equal((await api.request('/api/food/kitchen-orders', 'POST', { items: [{ requested_quantity: 1 }] })).status, 501);
-  assert.equal(api.calls.length, 0, 'must not create a header without order items');
+test('Kitchen creates an order in one database call, with the author taken from the session', async t => {
+  const api = await harness(t, kitchen, () => json({ id: 'order-a' }));
+  const res = await api.request('/api/food/kitchen-orders', 'POST', {
+    request_key: 'k', availability_id: 'av', delivery_date: '2026-12-21', created_by: 'someone-else',
+    items: [{ availability_item_id: 'i', requested_quantity: 1 }],
+  });
+  assert.equal(res.status, 201);
+  assert.equal(api.calls.length, 1);
+  assert.equal(api.calls[0].url.pathname, '/rest/v1/rpc/create_kitchen_order');
+  assert.equal(api.calls[0].body.p_user, 'user-a');
+});
+
+test('field workers create and edit availability and save harvests; Kitchen cannot', async t => {
+  const field = await harness(t, production, () => json({ id: 'x' }));
+  assert.equal((await field.request('/api/food/availability', 'POST', { items: [] })).status, 201);
+  assert.equal((await field.request('/api/food/availability/av', 'PATCH', { items: [] })).status, 200);
+  assert.equal((await field.request('/api/food/harvest-batch', 'POST', { rows: [] })).status, 201);
+  assert.deepEqual(field.calls.map(call => call.url.pathname.split('/').at(-1)),
+    ['save_availability', 'save_availability', 'create_harvest_batch']);
+  assert.equal((await field.request('/api/food/availability/av', 'DELETE')).status, 403);
+  t.mock.restoreAll();
+  const cook = await harness(t, kitchen);
+  for (const [path, method] of [['/api/food/availability', 'POST'], ['/api/food/availability/av', 'PATCH'], ['/api/food/harvest-batch', 'POST']]) {
+    assert.equal((await cook.request(path, method, {})).status, 403, path);
+  }
+  assert.equal(cook.calls.length, 0);
+});
+
+test('order status changes are limited by role', async t => {
+  const api = await harness(t, kitchen, () => json([{ id: 'o' }]));
+  assert.equal((await api.request('/api/food/kitchen-orders/o/status', 'PATCH', { status: 'en_cosecha' })).status, 403);
+  assert.equal((await api.request('/api/food/kitchen-orders/o/status', 'PATCH', { status: 'entregada' })).status, 403);
+  assert.equal((await api.request('/api/food/kitchen-orders/o/status', 'PATCH', { status: 'cancelada' })).status, 200);
+  assert.equal(api.calls.at(-1).url.searchParams.get('status'), 'eq.pendiente');
 });
 
 test('missing and inactive profiles cannot reach data routes', async t => {

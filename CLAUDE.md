@@ -12,6 +12,9 @@ Este bloque tiene precedencia sobre el alcance histórico descrito más abajo.
 - UX: una acción principal por vista, poco texto, controles grandes.
 - El frontend está publicado en GitHub Pages desde `main`: un push a `main` sale a producción. Publicar primero el Worker y después el frontend.
 - El repo es público: no commitear credenciales, exportaciones ni datos de personas.
+- Vivero se gestiona en su app aparte: tile oculto y el Worker solo lo lee.
+
+Estado (17-dic-2026): flujo Disponibilidad → Pedido → Cosecha y sincronización con Sheets implementados en la rama `feature/finca-cocina`, probados localmente, **sin publicar**. Migración en `Docs/finca_cocina.sql`; pasos en `Docs/PUBLICAR_finca_cocina.md` y `Docs/GOOGLE_SHEETS_SYNC.md`. La clave `service_role` legacy del Worker debe reemplazarse antes de que Supabase la retire.
 
 ---
 

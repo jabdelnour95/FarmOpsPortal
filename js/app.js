@@ -15,9 +15,11 @@ import { openFood, openFoodForm, submitFoodForm,
          addPlantingBedRow, removePlantingBedRow,
          addApplyBedRow, removeApplyBedRow,
          addMaintBedRow, removeMaintBedRow,
-         addHarvestRow, removeHarvestRow,
+         addHarvestRow, removeHarvestRow, addHarvestOrigin, selectHarvestOrder,
+         openHarvestForOrder, loadAvailabilityWeek,
          openPlantingTracking, openPlantingLotAction, openPlantingLotDetail, submitPlantingLotAction,
          openCropCatalog, openCropEditor, submitCropEdit } from './modules/food.js';
+import { openKitchen, openKitchenOrderForm, renderKitchenOrderItems, submitKitchenOrder, setKitchenOrderStatus } from './modules/kitchen.js';
 import { openBio, openBioForm, submitBioForm,
          addBatchInputRow, removeBatchInputRow,
          openBioBatchPicker, openBioInventory } from './modules/bio.js';
@@ -49,7 +51,8 @@ Object.assign(window, {
   addPlantingBedRow, removePlantingBedRow,
   addApplyBedRow, removeApplyBedRow,
   addMaintBedRow, removeMaintBedRow,
-  addHarvestRow, removeHarvestRow,
+  addHarvestRow, removeHarvestRow, addHarvestOrigin, selectHarvestOrder, openHarvestForOrder, loadAvailabilityWeek,
+  openKitchen, openKitchenOrderForm, renderKitchenOrderItems, submitKitchenOrder, setKitchenOrderStatus,
   openPlantingTracking, openPlantingLotAction, openPlantingLotDetail, submitPlantingLotAction,
   openCropCatalog, openCropEditor, submitCropEdit,
   // Biofactory module

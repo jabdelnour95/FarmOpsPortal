@@ -5,6 +5,7 @@ import { photoUploadWidget, uploadPhotoGroup, clearPhotoGroup } from './photos.j
 import { stopRec } from './audio.js';
 import { buildMaintenanceObservations, parseMaintenanceObservations } from './food-maintenance-meta.mjs';
 import { filterAndSortCrops, normalizeCropUpdate } from './crop-catalog.mjs';
+import { escapeHtml, farmToday, formatDate, harvestPayloadRows, isActiveOrder, orderLines } from './kitchen-utils.mjs';
 import { completeActiveTaskAssignment, describeTaskCompletion, extractRecordId, renderActiveTaskBanner, setActiveTaskAssignment } from './tasks.js';
 
 const API = 'https://tierramor-api.jabdelnour95.workers.dev';
@@ -28,6 +29,13 @@ let _maintScope = 'area'; // 'area' | 'beds'
 let _activeForm = null;
 let _editing    = null;  // { id } cuando se edita un registro existente (admin), null si es carga nueva
 let _cropCatalogItems = [];
+let _availCurrent = null; // lista guardada de la semana elegida: { id, version }
+let _availLoad = 0;
+let _harvestOrders = [];
+let _harvestOrderId = '';
+let _presetOrderId = '';
+let _harvestKey = null;
+let _harvestSignature = '';
 
 // ─── API ───────────────────────────────────────────────────────────────────
 
@@ -494,6 +502,54 @@ export function addHarvestRow() {
   _renderHarvestRows();
 }
 
+export function addHarvestOrigin(idx) {
+  const row = _harvestRows[idx];
+  if (!row) return;
+  _harvestRows.splice(idx + 1, 0, { ...row, bed_id: '', planting_id: '', qty: '' });
+  _renderHarvestRows();
+}
+
+export async function openHarvestForOrder(orderId) {
+  _presetOrderId = orderId;
+  await openFoodForm('cosecha');
+  document.getElementById('fs-back').onclick = () => window.openKitchen();
+}
+
+async function _loadHarvestOrders() {
+  const select = document.getElementById('f-order');
+  if (!select) return;
+  const preset = _presetOrderId;
+  _presetOrderId = '';
+  try {
+    _harvestOrders = (await _api('/api/food/kitchen-orders')).filter(isActiveOrder)
+      .sort((a, b) => String(a.delivery_date).localeCompare(String(b.delivery_date)));
+  } catch {
+    select.innerHTML = '<option value="">No se pudieron cargar los pedidos</option>';
+    return;
+  }
+  select.innerHTML = '<option value="">— Sin pedido —</option>' + _harvestOrders.map(order =>
+    `<option value="${order.id}">Entrega ${formatDate(order.delivery_date)}: ${escapeHtml(orderLines(order).map(l => l.crop).join(', '))}</option>`).join('');
+  if (preset) {
+    select.value = preset;
+    selectHarvestOrder(preset);
+  }
+}
+
+export function selectHarvestOrder(orderId) {
+  _harvestOrderId = orderId;
+  const order = _harvestOrders.find(o => o.id === orderId);
+  _harvestRows = order
+    ? orderLines(order).map(line => ({
+        crop_id: line.cropId, area_id: line.areaId, subarea_id: '', bed_id: '', planting_id: '', qty: '',
+        unit: (_cats?.crops || []).find(c => c.id === line.cropId)?.harvest_unit || line.unit,
+        order_item_id: line.itemId,
+        hint: `Pedido: ${line.requested} ${line.unit}${line.harvested ? ` · ya cosechado ${line.harvested}` : ''}`,
+      }))
+    : [];
+  if (!order) addHarvestRow();
+  else _renderHarvestRows();
+}
+
 export function removeHarvestRow(idx) {
   _harvestRows.splice(idx, 1);
   _renderHarvestRows();
@@ -509,13 +565,14 @@ function _renderHarvestRows() {
   el.innerHTML = _harvestRows.map((row, i) => `
     <div style="background:white;border:1px solid rgba(84,66,54,.1);border-radius:10px;padding:.75rem .85rem;margin-bottom:.65rem;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.55rem;">
-        <span style="font-size:.68rem;font-family:sans-serif;color:var(--tm);text-transform:uppercase;letter-spacing:.07em;">Registro ${i + 1}</span>
+        <span style="font-size:.68rem;font-family:sans-serif;color:var(--tm);text-transform:uppercase;letter-spacing:.07em;">Registro ${i + 1}${row.order_item_id ? '' : (_harvestOrderId ? ' · extra' : '')}</span>
         <button onclick="removeHarvestRow(${i})" style="background:none;border:none;color:var(--clay);font-size:.78rem;font-family:sans-serif;cursor:pointer;">Quitar</button>
       </div>
+      ${row.hint ? `<div class="doc-note">${escapeHtml(row.hint)}</div>` : ''}
       <div class="fg" style="margin-bottom:.6rem;">
         <select style="width:100%;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
                        padding:.6rem .7rem;font-size:.82rem;font-family:sans-serif;color:var(--brown);outline:none;"
-                id="hr-crop-${i}" onchange="window._fhr(${i},'crop_id',this.value); window._foodHarvestUnit(${i})">
+                id="hr-crop-${i}" ${row.order_item_id ? 'disabled' : ''} onchange="window._fhr(${i},'crop_id',this.value); window._foodHarvestUnit(${i})">
           ${_cropOpts().replace('<option value="__new__">── Nuevo cultivo ──</option>', '')}
         </select>
       </div>
@@ -548,15 +605,16 @@ function _renderHarvestRows() {
         </select>
       </div>
       <div style="display:flex;gap:.5rem;">
-        <input type="number" step="0.001" min="0" placeholder="Cantidad"
-               style="flex:1;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
+        <input type="number" step="0.001" min="0" placeholder="Cantidad real" inputmode="decimal"
+               style="flex:1;min-width:0;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
                       padding:.6rem .7rem;font-size:.88rem;font-family:sans-serif;color:var(--brown);outline:none;"
                id="hr-qty-${i}" value="${row.qty}" oninput="window._fhr(${i},'qty',this.value)">
         <input type="text" placeholder="Unidad"
                style="width:72px;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
                       padding:.6rem .5rem;font-size:.88rem;font-family:sans-serif;color:var(--brown);outline:none;"
-               id="hr-unit-${i}" value="${row.unit}" oninput="window._fhr(${i},'unit',this.value)">
+               id="hr-unit-${i}" value="${row.unit}" readonly>
       </div>
+      ${row.order_item_id ? `<button type="button" class="add-row-btn" onclick="addHarvestOrigin(${i})">+ Otra cama para este cultivo</button>` : ''}
     </div>`).join('');
   _harvestRows.forEach((row, i) => {
     const a = document.getElementById(`hr-area-${i}`);
@@ -598,71 +656,59 @@ function _renderAvailRows() {
     el.innerHTML = `<div style="font-size:.75rem;font-family:sans-serif;color:var(--tm);font-style:italic;padding:.2rem 0;">Sin cultivos agregados.</div>`;
     return;
   }
+  const selectStyle = 'width:100%;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;padding:.6rem;font-size:.9rem;font-family:sans-serif;color:var(--brown);outline:none;';
   el.innerHTML = _availRows.map((row, i) => `
     <div style="background:white;border:1px solid rgba(84,66,54,.1);border-radius:10px;padding:.7rem .85rem;margin-bottom:.6rem;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.5rem;">
         <span style="font-size:.68rem;font-family:sans-serif;color:var(--tm);text-transform:uppercase;letter-spacing:.07em;">Cultivo ${i + 1}</span>
         <button onclick="removeFoodAvailRow(${i})" style="background:none;border:none;color:var(--clay);font-size:.78rem;font-family:sans-serif;cursor:pointer;">Quitar</button>
       </div>
-      <div class="fg" style="margin-bottom:.5rem;">
-        <select style="width:100%;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
-                       padding:.55rem .6rem;font-size:.82rem;font-family:sans-serif;color:var(--brown);outline:none;"
-                id="av-crop-${i}" onchange="window._fac(${i},'crop_id',this.value); window._foodAvailUnit(${i})">
-          ${_cropOpts().replace('<option value="__new__">── Nuevo cultivo ──</option>', '')}
-        </select>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-bottom:.5rem;">
-        <select style="background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
-                       padding:.55rem .6rem;font-size:.8rem;font-family:sans-serif;color:var(--brown);outline:none;"
-                id="av-area-${i}"
-                onchange="window._fac(${i},'area_id',this.value); window._foodAreaChanged('av-area-${i}','av-sub-${i}','av-bed-${i}')">
-          ${_areaOpts()}
-        </select>
-        <select style="background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
-                       padding:.55rem .6rem;font-size:.8rem;font-family:sans-serif;color:var(--brown);outline:none;"
-                id="av-sub-${i}"
-                onchange="window._fac(${i},'subarea_id',this.value); window._foodSubareaChanged('av-area-${i}','av-sub-${i}','av-bed-${i}')">
-          <option value="">— Seleccioná el área primero —</option>
-        </select>
-      </div>
-      <div class="fg" style="margin-bottom:.5rem;">
-        <select style="width:100%;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
-                       padding:.55rem .6rem;font-size:.8rem;font-family:sans-serif;color:var(--brown);outline:none;"
-                id="av-bed-${i}" onchange="window._fac(${i},'bed_id',this.value)">
-          <option value="">— Cama —</option>
-        </select>
-      </div>
+      <select style="${selectStyle}margin-bottom:.5rem;" id="av-crop-${i}" aria-label="Cultivo" onchange="window._fac(${i},'crop_id',this.value); window._foodAvailUnit(${i})">
+        ${_cropOpts().replace('<option value="__new__">── Nuevo cultivo ──</option>', '')}
+      </select>
+      <select style="${selectStyle}margin-bottom:.5rem;" id="av-area-${i}" aria-label="Área" onchange="window._fac(${i},'area_id',this.value)">
+        ${_areaOpts()}
+      </select>
       <div style="display:flex;gap:.5rem;align-items:center;">
-        <input type="number" step="0.001" min="0" placeholder="Cantidad estimada"
-               style="flex:1;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
-                      padding:.55rem .65rem;font-size:.82rem;font-family:sans-serif;color:var(--brown);outline:none;"
-               id="av-qty-${i}" value="${row.qty}" oninput="window._fac(${i},'qty',this.value)">
-        <input type="text" placeholder="Unidad"
-               style="width:70px;background:rgba(84,66,54,.05);border:1px solid rgba(84,66,54,.15);border-radius:8px;
-                      padding:.55rem .5rem;font-size:.82rem;font-family:sans-serif;color:var(--brown);outline:none;text-align:center;"
-               id="av-unit-${i}" value="${row.unit}" oninput="window._fac(${i},'unit',this.value)" readonly>
+        <input type="number" step="any" min="0" inputmode="decimal" placeholder="Cantidad estimada"
+               style="${selectStyle}flex:1;min-width:0;" id="av-qty-${i}" value="${row.qty}" oninput="window._fac(${i},'qty',this.value)">
+        <input type="text" aria-label="Unidad" style="width:90px;background:rgba(84,66,54,.05);border:1px solid rgba(84,66,54,.15);border-radius:8px;padding:.6rem .4rem;font-size:.85rem;text-align:center;color:var(--brown);"
+               id="av-unit-${i}" value="${escapeHtml(row.unit)}" readonly>
       </div>
     </div>`).join('');
   _availRows.forEach((row, i) => {
-    const a = document.getElementById(`av-area-${i}`);
-    if (a && row.area_id) {
-      a.value = row.area_id;
-      const s = document.getElementById(`av-sub-${i}`);
-      if (s) {
-        s.innerHTML = _subareaOptsByArea(row.area_id);
-        if (row.subarea_id) s.value = row.subarea_id;
-      }
-      const b = document.getElementById(`av-bed-${i}`);
-      if (b) {
-        b.innerHTML = _bedOptsByArea(row.area_id, row.subarea_id || '', '— Cama —');
-        if (row.bed_id) b.value = row.bed_id;
-      }
-    }
-    const cropEl = document.getElementById(`av-crop-${i}`);
-    if (cropEl && row.crop_id) cropEl.value = row.crop_id;
-    const uEl = document.getElementById(`av-unit-${i}`);
-    if (uEl && row.unit) uEl.value = row.unit;
+    document.getElementById(`av-crop-${i}`).value = row.crop_id || '';
+    document.getElementById(`av-area-${i}`).value = row.area_id || '';
   });
+}
+
+// Una lista por semana: al elegirla se abre lo ya guardado para que cualquiera la edite.
+export async function loadAvailabilityWeek() {
+  const week = document.getElementById('f-week')?.value;
+  const state_ = document.getElementById('av-state');
+  const btn = document.getElementById('food-btn-sub');
+  const load = ++_availLoad;
+  btn.disabled = true;
+  state_.textContent = 'Buscando la lista...';
+  try {
+    const list = (await _api('/api/food/availability')).find(item => item.week_ref === week);
+    if (load !== _availLoad) return;
+    _availCurrent = list ? { id: list.id, version: list.updated_at } : null;
+    _availRows = (list?.weekly_availability_items || []).filter(i => i.active !== false).map(i => ({
+      id: i.id, crop_id: i.crop_id, area_id: i.area_id, qty: String(i.estimated_quantity), unit: i.unit || '',
+    }));
+    const [, responsible = '', notes = ''] = /^(?:Responsable: ([^\n]*)\n*)?([\s\S]*)$/.exec(list?.observations || '') || [];
+    _setVal('f-fecha', list?.survey_date || farmToday());
+    document.getElementById('f-responsible').value = responsible;
+    document.getElementById('ta-obs').value = notes;
+    document.getElementById('f-status').value = list?.status === 'closed' ? 'closed' : 'published';
+    state_.textContent = list ? 'Ya hay una lista para esta semana. Estás editándola.' : 'Lista nueva para esta semana.';
+    _renderAvailRows();
+    btn.disabled = false;
+  } catch (e) {
+    if (load !== _availLoad) return;
+    state_.textContent = `No se pudo cargar la lista: ${e.message}. Cambiá la semana para reintentar.`;
+  }
 }
 
 // ─── FOOD SCREEN ───────────────────────────────────────────────────────────
@@ -934,23 +980,20 @@ const FORMS = {
     title: 'Disponibilidad Semanal',
     build: () => `
       <div class="fg"><label>Semana</label>
-        <input type="week" id="f-week" value="${_currentWeekRef()}"></div>
-      <div class="fg">
-        <label>Fecha del recorrido</label>
-        <div style="font-size:.67rem;font-family:sans-serif;color:var(--tm);margin-bottom:.3rem;">Día en que se recorrió la finca para estimar la disponibilidad.</div>
-        <input type="date" id="f-fecha">
-      </div>
-      <div class="fg">
-        <label>Responsable del relevamiento</label>
-        <input type="text" id="f-responsible" placeholder="Nombre de quien hizo el recorrido"
-               style="background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
-                      padding:.7rem .85rem;font-size:.88rem;font-family:sans-serif;color:var(--brown);outline:none;width:100%;">
-      </div>
+        <input type="week" id="f-week" value="${_currentWeekRef()}" onchange="loadAvailabilityWeek()"></div>
+      <div class="doc-note" id="av-state"></div>
+      <div class="fg"><label>Fecha del recorrido</label><input type="date" id="f-fecha"></div>
+      <div class="fg"><label>Responsable del relevamiento</label><input type="text" id="f-responsible"></div>
       <div class="fg">
         <label>Cultivos disponibles</label>
         <div id="food-input-rows" style="margin-top:.4rem;"></div>
         <button type="button" onclick="addFoodAvailRow()" class="add-row-btn">+ Agregar cultivo</button>
       </div>
+      <div class="fg"><label>Estado</label>
+        <select id="f-status">
+          <option value="published">Abierta (Cocina puede pedir)</option>
+          <option value="closed">Cerrada</option>
+        </select></div>
       <div class="fg"><label>Observaciones</label>${_aw('obs', 'Notas generales...')}</div>`,
     afterRender: () => {
       _renderAvailRows();
@@ -960,15 +1003,13 @@ const FORMS = {
   cosecha: {
     title: 'Registrar Cosecha',
     build: () => `
-      <div class="fg"><label>Fecha</label><input type="date" id="f-fecha"></div>
-      <div class="doc-note" style="margin-bottom:.9rem;">
-        Agregá una fila por cada combinación de <strong>cultivo + área + cama</strong>. Si cosechaste el mismo
-        cultivo de camas o áreas distintas, agregá una fila separada por cada una.
-      </div>
+      <div class="fg"><label>Fecha de cosecha</label><input type="date" id="f-fecha"></div>
+      ${_editing ? '' : `<div class="fg"><label>Pedido de Cocina</label>
+        <select id="f-order" onchange="selectHarvestOrder(this.value)"><option value="">Cargando pedidos...</option></select></div>`}
       <div class="fg">
-        <label>Registro de cosecha</label>
+        <label>Cosechado (ya lavado y pesado)</label>
         <div id="harvest-rows" style="margin-top:.4rem;"></div>
-        <button type="button" onclick="addHarvestRow()" class="add-row-btn">+ Agregar registro</button>
+        <button type="button" onclick="addHarvestRow()" class="add-row-btn">+ Agregar otro cultivo</button>
       </div>
       ${_workersField()}
       <div class="fg"><label>Observaciones</label>${_aw('obs', 'Observaciones...')}</div>
@@ -1022,6 +1063,10 @@ export async function openFoodForm(type, record = null, task = null) {
   _applyBedRows = [];
   _maintBedRows = [];
   _harvestRows = [];
+  _availCurrent = null;
+  _harvestOrderId = '';
+  _harvestKey = null;
+  _harvestSignature = '';
   clearPhotoGroup('food-photos');
 
   const def = FORMS[type];
@@ -1058,12 +1103,14 @@ export async function openFoodForm(type, record = null, task = null) {
     </div>`;
 
   const dateEl = document.getElementById('f-fecha');
-  if (dateEl) dateEl.value = new Date().toISOString().slice(0, 10);
+  if (dateEl) dateEl.value = farmToday();
 
   if (def.afterRender) def.afterRender();
   if (record) _prefillFoodForm(type, record);
 
   show('fs');
+  if (type === 'disponibilidad') await loadAvailabilityWeek();
+  if (type === 'cosecha' && !record) await _loadHarvestOrders();
 }
 
 // ─── PREFILL (modo edición, admin) ─────────────────────────────────────────
@@ -1464,13 +1511,6 @@ function _prefillFoodForm(type, record) {
 
     case 'disponibilidad': {
       _setVal('f-week', record.week_ref);
-      _setVal('f-fecha', record.survey_date);
-      _availRows = (record.weekly_availability_items || []).map(i => ({
-        crop_id: i.crop_id, area_id: i.area_id, subarea_id: '', bed_id: '',
-        qty: String(i.estimated_quantity), unit: i.unit || '',
-      }));
-      _renderAvailRows();
-      _setVal('ta-obs', record.observations || '');
       break;
     }
 
@@ -1677,65 +1717,49 @@ export async function submitFoodForm() {
         const week_ref    = document.getElementById('f-week')?.value;
         const responsible = document.getElementById('f-responsible')?.value?.trim();
         if (!week_ref) throw new Error('Seleccioná la semana.');
-        if (!_editing) {
-          const check = await _api('/api/food/availability/check', 'POST', { week_ref });
-          if (check.exists) throw new Error(`Ya existe una disponibilidad para ${week_ref}.`);
+        const filled = _availRows.filter(r => r.crop_id || r.area_id || r.qty);
+        if (!filled.length) throw new Error('Agregá al menos un cultivo disponible.');
+        if (filled.some(r => !r.crop_id || !r.area_id || !(Number(r.qty) > 0))) {
+          throw new Error('Completá cultivo, área y cantidad en cada fila.');
         }
-        const items = _availRows
-          .filter(r => r.crop_id && r.area_id && r.qty)
-          .map(r => ({ crop_id: r.crop_id, area_id: r.area_id, estimated_quantity: parseFloat(r.qty), unit: r.unit || '' }));
-        if (!items.length) throw new Error('Agregá al menos un cultivo disponible.');
-        const fullObs = [responsible ? `Responsable: ${responsible}` : null,
-                         document.getElementById('ta-obs')?.value?.trim()]
-                        .filter(Boolean).join('\n\n') || null;
-
-        if (_editing) {
-          await _api(`/api/food/availability/${_editing.id}`, 'PATCH', {
-            survey_date: date, week_ref, observations: fullObs, items,
-          });
-        } else {
-          const created = await _api('/api/food/availability', 'POST', {
-            survey_date: date, week_ref,
-            created_by: userId,
-            observations: fullObs,
-            items,
-          });
-          await _finalizeFoodTask(extractRecordId(created), '✅ Disponibilidad registrada correctamente.');
-        }
+        const payload = {
+          week_ref, survey_date: date, status: document.getElementById('f-status').value,
+          observations: [responsible ? `Responsable: ${responsible}` : null, document.getElementById('ta-obs')?.value?.trim()]
+            .filter(Boolean).join('\n\n') || null,
+          items: filled.map(r => ({ id: r.id || null, crop_id: r.crop_id, area_id: r.area_id, estimated_quantity: Number(r.qty) })),
+          version: _availCurrent?.version || null,
+        };
+        const saved = _availCurrent
+          ? await _api(`/api/food/availability/${_availCurrent.id}`, 'PATCH', payload)
+          : await _api('/api/food/availability', 'POST', payload);
         okEl.style.display = 'block';
         btn.textContent = 'Guardado ✓';
+        if (!_editing) await _finalizeFoodTask(saved.id, '✅ Disponibilidad guardada.');
         break;
       }
 
       case 'cosecha': {
-        const validRows = _harvestRows.filter(r => r.crop_id && r.area_id && r.bed_id && r.planting_id && r.qty && r.unit);
-        if (!validRows.length) throw new Error('Completá al menos una fila con cultivo, área, cama, lote, cantidad y unidad.');
+        const rows = harvestPayloadRows(_harvestRows);
 
         if (_editing) {
-          const r = validRows[0];
+          const { kitchen_order_item_id, ...r } = rows[0];
           await _api(`/api/food/harvests/${_editing.id}`, 'PATCH', {
-            date, crop_id: r.crop_id, area_id: r.area_id, bed_id: r.bed_id, planting_id: r.planting_id,
-            real_quantity: parseFloat(r.qty), unit: r.unit, observations: obs, photo_urls,
+            date, ...r, unit: _harvestRows[0].unit, observations: obs, photo_urls,
           });
           okEl.style.display = 'block';
           btn.textContent = 'Guardado ✓';
         } else {
-          const createdRows = await Promise.all(validRows.map(r => _api('/api/food/harvests', 'POST', {
-            date,
-            crop_id: r.crop_id,
-            area_id: r.area_id,
-            bed_id: r.bed_id,
-            planting_id: r.planting_id,
-            real_quantity: parseFloat(r.qty),
-            unit: r.unit,
-            performed_by: userId,
-            created_by: userId,
-            observations: obs,
-            photo_urls,
-          })));
+          const payload = { date, kitchen_order_id: _harvestOrderId || null, observations: obs, rows };
+          // Reintentar la misma cosecha reutiliza la clave, así no se duplica.
+          const signature = JSON.stringify(payload);
+          if (signature !== _harvestSignature) {
+            _harvestSignature = signature;
+            _harvestKey = crypto.randomUUID();
+          }
+          const created = await _api('/api/food/harvest-batch', 'POST', { ...payload, photo_urls, request_key: _harvestKey });
           okEl.style.display = 'block';
-          await _finalizeFoodTask(extractRecordId(createdRows), `✅ Cosecha registrada (${validRows.length} registro${validRows.length > 1 ? 's' : ''}).`);
-          btn.textContent = `Guardado ✓ (${validRows.length} registro${validRows.length > 1 ? 's' : ''})`;
+          await _finalizeFoodTask(extractRecordId(created), `✅ Cosecha registrada (${rows.length} registro${rows.length > 1 ? 's' : ''}).`);
+          btn.textContent = `Guardado ✓ (${rows.length} registro${rows.length > 1 ? 's' : ''})`;
         }
         _harvestRows = [];
         _loadRecentHarvests().catch(() => {});
@@ -1963,7 +1987,7 @@ window._foodAvailUnit = (i) => {
   const crop = (_cats?.crops || []).find(c => c.id === id);
   if (crop?.harvest_unit) {
     const u = document.getElementById(`av-unit-${i}`);
-    if (u) { u.value = crop.harvest_unit; u.removeAttribute('readonly'); }
+    if (u) { u.value = crop.harvest_unit; }
     if (_availRows[i]) _availRows[i].unit = crop.harvest_unit;
   }
 };

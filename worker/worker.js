@@ -479,6 +479,59 @@ async function handleCatalogs(request, env, auth) {
   return errResponse(request, 'METHOD_NOT_ALLOWED', 'Método no permitido', 405);
 }
 
+// Las escrituras de varias tablas van por funciones SQL para que no queden a medias.
+async function rpc(request, env, name, args, status = 201) {
+  const res = await sbPost(env, `rpc/${name}`, args);
+  const data = await res.json();
+  if (!res.ok) return errResponse(request, 'VALIDATION_ERROR', data.message || 'No se pudo guardar.', 400, data);
+  return okResponse(request, data, status);
+}
+
+const AVAILABILITY_SELECT = 'select=*,weekly_availability_items(*,crops(name,harvest_unit),productive_areas(name))';
+const KITCHEN_ORDER_SELECT = 'select=*,kitchen_order_items(*,weekly_availability_items(crop_id,area_id,unit,crops(name),productive_areas(name))),harvests(id,date,kitchen_order_item_id,real_quantity,unit,crops(name))';
+
+async function handleKitchenOrders(request, env, auth, itemId, action) {
+  if (request.method === 'GET' && !action) {
+    const filter = itemId ? `id=eq.${encodeURIComponent(itemId)}&` : '';
+    return proxySb(request, await sbGet(env, 'kitchen_orders', `${filter}${KITCHEN_ORDER_SELECT}&order=delivery_date.desc,created_at.desc&limit=60`));
+  }
+
+  if (request.method === 'POST' && !itemId) {
+    if (auth.role !== 'kitchen' && auth.role !== 'admin') {
+      return errResponse(request, 'FORBIDDEN', 'Solo Cocina puede registrar pedidos.', 403);
+    }
+    const body = await request.json();
+    return rpc(request, env, 'create_kitchen_order', {
+      p_key: body.request_key, p_user: auth.userId, p_availability_id: body.availability_id,
+      p_delivery_date: body.delivery_date, p_notes: body.notes || null, p_items: body.items || [],
+    });
+  }
+
+  // Cocina cancela lo que aún no se empezó; Finca avisa que ya está cosechando.
+  if (request.method === 'PATCH' && itemId && action === 'status') {
+    const { status } = await request.json();
+    const allowed = status === 'cancelada' ? ['kitchen', 'admin']
+      : status === 'en_cosecha' ? ['field_worker', 'admin'] : [];
+    if (!allowed.includes(auth.role)) return errResponse(request, 'FORBIDDEN', 'No podés hacer ese cambio en el pedido.', 403);
+    const res = await sbPatch(env, 'kitchen_orders', `id=eq.${encodeURIComponent(itemId)}&status=eq.pendiente`, { status });
+    if (!res.ok) return proxySb(request, res);
+    const rows = await res.json();
+    if (!rows.length) return errResponse(request, 'CONFLICT', 'El pedido ya cambió de estado. Actualizá la lista.', 409);
+    return okResponse(request, rows[0]);
+  }
+
+  return errResponse(request, 'NOT_FOUND', 'Ruta no encontrada', 404);
+}
+
+async function saveAvailability(request, env, auth, itemId) {
+  const body = await request.json();
+  return rpc(request, env, 'save_availability', {
+    p_id: itemId || null, p_week_ref: body.week_ref, p_survey_date: body.survey_date,
+    p_status: body.status, p_observations: body.observations || null, p_items: body.items || [],
+    p_user: auth.userId, p_version: body.version || null,
+  }, itemId ? 200 : 201);
+}
+
 // ─── FOOD PRODUCTION ───────────────────────────────────────────────────────
 
 const FOOD_TABLE = {
@@ -487,7 +540,6 @@ const FOOD_TABLE = {
   'area-maintenance': 'area_maintenance',
   harvests: 'harvests',
   invoices: 'internal_invoices_food',
-  'kitchen-orders': 'kitchen_orders',
   availability: 'weekly_availability',
 };
 
@@ -578,24 +630,20 @@ async function handleFood(request, env, auth) {
   const action = segments[4];
   const kitchenRead = auth.role === 'kitchen' && request.method === 'GET' && !action
     && ['availability', 'kitchen-orders'].includes(resource);
-  const kitchenOrderWrite = auth.role === 'kitchen' && resource === 'kitchen-orders';
+  const kitchenOrderWrite = auth.role === 'kitchen' && resource === 'kitchen-orders' && request.method !== 'GET';
   if (!kitchenRead && !kitchenOrderWrite) {
     const forbidden = requireDepartment(request, auth, DEPARTMENT_ACCESS.food); if (forbidden) return forbidden;
   }
 
-  if (resource === 'kitchen-orders') {
-    if (action === 'confirm') {
-      return errResponse(request, 'GONE', 'El pedido no requiere confirmación previa de cantidades.', 410);
-    }
-    if (request.method === 'GET' && !action) {
-      const filter = itemId ? `id=eq.${encodeURIComponent(itemId)}&` : '';
-      return proxySb(request, await sbGet(env, 'kitchen_orders', `${filter}select=*,kitchen_order_items(*)&order=created_at.desc`));
-    }
-    if (auth.role !== 'kitchen' && auth.role !== 'admin') {
-      return errResponse(request, 'FORBIDDEN', 'Solo Cocina puede registrar pedidos.', 403);
-    }
-    // Until the transactional order flow exists, never persist a header alone.
-    return errResponse(request, 'NOT_IMPLEMENTED', 'El registro de pedidos estará disponible en la próxima etapa.', 501);
+  if (resource === 'kitchen-orders') return handleKitchenOrders(request, env, auth, itemId, action);
+
+  if (resource === 'harvest-batch' && request.method === 'POST') {
+    const body = await request.json();
+    return rpc(request, env, 'create_harvest_batch', {
+      p_key: body.request_key, p_user: auth.userId, p_date: body.date,
+      p_order_id: body.kitchen_order_id || null, p_observations: body.observations || null,
+      p_photo_urls: body.photo_urls || [], p_rows: body.rows || [],
+    });
   }
 
   if (resource === 'invoices') {
@@ -799,22 +847,10 @@ async function handleFood(request, env, auth) {
     return okResponse(request, { exists: rows.length > 0, id: rows[0]?.id ?? null, status: rows[0]?.status ?? null });
   }
 
-  // ── availability/:id/publish
-  if (resource === 'availability' && action === 'publish' && request.method === 'PATCH') {
-    const res = await sbPatch(env, 'weekly_availability', `id=eq.${itemId}`, { status: 'published' });
-    return proxySb(request, res);
-  }
-
-  // ── availability (create with items array) — must come before generic FOOD_TABLE handler
-  if (resource === 'availability' && !itemId && request.method === 'POST') {
-    const { items = [], ...fields } = await request.json();
-    const availRes = await sbPost(env, 'weekly_availability', fields);
-    if (!availRes.ok) return proxySb(request, availRes);
-    const avail = (await availRes.json())[0];
-    if (items.length) {
-      await sbPost(env, 'weekly_availability_items', items.map(i => ({ ...i, availability_id: avail.id })));
-    }
-    return okResponse(request, avail, 201);
+  // Cualquier persona de Producción crea y edita la lista; borrarla sigue siendo de admin.
+  if (resource === 'availability' && !action
+    && ((!itemId && request.method === 'POST') || (itemId && request.method === 'PATCH'))) {
+    return saveAvailability(request, env, auth, itemId);
   }
 
   // ── maintenance with automatic snapshot of active lots in the saved targets.
@@ -836,24 +872,9 @@ async function handleFood(request, env, auth) {
     return okResponse(request, maintenance, 201);
   }
 
-  // ── availability/:id (editar/borrar, admin) — distinto de /:id/publish arriba
-  if (resource === 'availability' && itemId && !action) {
-    if (request.method === 'PATCH') {
-      const forbidden = requireAdmin(request, auth); if (forbidden) return forbidden;
-      const { items, ...fields } = await request.json();
-      if (Object.keys(fields).length) await sbPatch(env, 'weekly_availability', `id=eq.${itemId}`, fields);
-      if (items) {
-        await sbDelete(env, 'weekly_availability_items', `availability_id=eq.${itemId}`);
-        if (items.length) await sbPost(env, 'weekly_availability_items', items.map(i => ({ ...i, availability_id: itemId })));
-      }
-      const res = await sbGet(env, 'weekly_availability', `id=eq.${itemId}&select=*,weekly_availability_items(*)`);
-      return proxySb(request, res);
-    }
-    if (request.method === 'DELETE') {
-      const forbidden = requireAdmin(request, auth); if (forbidden) return forbidden;
-      const res = await sbDelete(env, 'weekly_availability', `id=eq.${itemId}`);
-      return proxySb(request, res);
-    }
+  if (resource === 'availability' && itemId && !action && request.method === 'DELETE') {
+    const forbidden = requireAdmin(request, auth); if (forbidden) return forbidden;
+    return proxySb(request, await sbDelete(env, 'weekly_availability', `id=eq.${itemId}`));
   }
 
   // ── recursos simples con GET/POST/PATCH/DELETE genérico
@@ -861,7 +882,7 @@ async function handleFood(request, env, auth) {
   if (table) {
     if (request.method === 'GET') {
       const select = resource === 'availability'
-        ? 'select=*,weekly_availability_items(*)&'
+        ? `${AVAILABILITY_SELECT}&`
         : (FOOD_LIST_SELECT[resource] || '');
       const visibility = auth.role === 'kitchen' ? 'status=eq.published&' : '';
       const filter = itemId ? `id=eq.${encodeURIComponent(itemId)}&` : '';

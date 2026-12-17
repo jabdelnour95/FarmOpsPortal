@@ -198,7 +198,7 @@ body{font-family:'Cormorant',Georgia,serif;background:var(--cream);color:var(--b
 .crit-row:last-child{border-bottom:none;}
 .sec-band{font-size:.65rem;text-transform:uppercase;letter-spacing:.12em;font-family:sans-serif;color:white;background:var(--brown);border-radius:6px;padding:.35rem .75rem;margin:.9rem 0 .6rem;display:block;}
 /* FOOD MODULE */
-#food-screen{background:var(--cream);}
+#food-screen,#kitchen-screen{background:var(--cream);}
 .food-body{padding:1.1rem;}
 .add-row-btn{background:none;border:1.5px dashed rgba(153,92,68,.4);border-radius:8px;
              padding:.5rem .85rem;font-size:.78rem;font-family:sans-serif;color:var(--clay);
@@ -242,10 +242,6 @@ body{font-family:'Cormorant',Georgia,serif;background:var(--cream);color:var(--b
     <div class="dept-tile" onclick="openBio()">
       <div class="tile-icon finca">🧪</div>
       <div class="tile-body"><div class="tile-name">Biofábrica</div><div class="tile-desc">Producción de insumos biológicos</div><span class="tile-badge active">Activo</span></div>
-    </div>
-    <div class="dept-tile" onclick="openVivero()">
-      <div class="tile-icon finca">🌿</div>
-      <div class="tile-body"><div class="tile-name">Vivero</div><div class="tile-desc">Propagación y gestión de plantas</div><span class="tile-badge active">Activo</span></div>
     </div>
     <div class="dept-tile admin-only" onclick="window.open('https://taops26.github.io/POS/','_blank')">
       <div class="tile-icon rep">🛒</div>
@@ -297,6 +293,14 @@ body{font-family:'Cormorant',Georgia,serif;background:var(--cream);color:var(--b
   <div class="cl-body" id="cl-body"></div>
 </div>
 
+<div id="kitchen-screen" class="screen">
+  <div class="hdr"><button class="btn-bk" id="kitchen-back" aria-label="Atrás">←</button><span class="hdr-t">Pedidos de Cocina</span><button class="btn-out" onclick="logout()">Salir</button></div>
+  <div class="food-body">
+    <button class="btn-sub" id="kitchen-new" onclick="openKitchenOrderForm()" style="margin-bottom:1rem;">Hacer pedido</button>
+    <div id="kitchen-orders"></div>
+  </div>
+</div>
+
 <div id="food-screen" class="screen">
   <div class="hdr">
     <button class="btn-bk" onclick="nav('finca-home')">←</button>
@@ -336,9 +340,9 @@ body{font-family:'Cormorant',Georgia,serif;background:var(--cream);color:var(--b
       </div>
     </div>
     <div style="margin-top:.65rem;">
-      <div class="gcard" onclick="openFincaModule('ordenes')" style="opacity:.6;pointer-events:none;">
-        <div class="ct">📦 Órdenes de Cocina</div>
-        <div class="cd">Ver pedidos de la semana para llevar al campo · <em>Próximamente</em></div>
+      <div class="gcard" onclick="openKitchen('food-screen')">
+        <div class="ct">📦 Pedidos de Cocina</div>
+        <div class="cd">Ver qué pidió Cocina y registrar la cosecha</div>
       </div>
     </div>
     <div id="food-admin-tools" style="display:none;">

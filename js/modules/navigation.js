@@ -8,15 +8,16 @@ import { CAL_IDS, CAL_LABELS } from '../data/departments.js';
 const DEPT_TILES = [
   // deptKeys deben coincidir con el CHECK constraint de profile_departments.department
   // en Supabase: 'food_production' | 'biofactory' | 'nursery' | 'kitchen' (ver TDD.md 2.3).
-  { id: 'finca',  label: 'Finca',       desc: 'Producción, Biofábrica y Vivero',           icon: '🌱', cls: 'finca', action: 'openFinca()',    status: 'active', deptKeys: ['food_production','biofactory','nursery'] },
+  { id: 'finca',  label: 'Finca',       desc: 'Producción y Biofábrica',           icon: '🌱', cls: 'finca', action: 'openFinca()',    status: 'active', deptKeys: ['food_production','biofactory','nursery'] },
   { id: 'ops',    label: 'Operaciones', desc: 'Limpieza, Mantenimiento y Proveduría',       icon: '🏗️', cls: 'ops',   action: 'openOps()',      status: 'active', deptKeys: ['limpieza','mantenimiento','proveeduria'] },
-  { id: 'cocina', label: 'Cocina',      desc: 'Pedidos y gestión de cocina',                icon: '🍳', cls: 'cocina',action: null,             status: 'soon',   deptKeys: ['kitchen'] },
+  { id: 'cocina', label: 'Cocina',      desc: 'Pedidos de cosecha a la finca',              icon: '🍳', cls: 'cocina',action: 'openKitchen("home")', status: 'active',  deptKeys: ['kitchen'] },
   { id: 'exp',    label: 'Experiencias',desc: 'Workshops, eventos y recorridos',            icon: '✨', cls: 'exp',   action: null,             status: 'soon',   deptKeys: ['experiencias'] },
 ];
 
 function canSeeTile(tile, user) {
   if (user?.profile?.role === 'admin') return true;
   if (tile.id === 'rep') return false;
+  if (user?.profile?.role === 'kitchen') return tile.id === 'cocina';
   const depts = user?.profile?.departments || [];
   return tile.deptKeys.some(k => depts.includes(k));
 }
