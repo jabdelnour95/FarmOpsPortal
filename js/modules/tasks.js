@@ -194,7 +194,7 @@ function _taskCenterHeader(status) {
 export async function openTaskCenter(status = 'pending') {
   const scope = _isAdmin() ? 'all' : 'mine';
   document.getElementById('con-title').textContent = _isAdmin() ? 'Centro de Tareas' : 'Mis Tareas';
-  document.getElementById('con-back').onclick = () => show('home');
+  document.getElementById('con-back').onclick = () => show('finca-home');
   document.getElementById('conbody').innerHTML = `<div style="font-size:.8rem;font-family:sans-serif;color:var(--tm);font-style:italic;">Cargando tareas...</div>`;
   show('con-screen');
 

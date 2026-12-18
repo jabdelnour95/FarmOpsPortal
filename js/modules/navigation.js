@@ -45,7 +45,6 @@ export function renderHome() {
     </div>`;
   }).join('');
 
-  if (window._renderHomeTasks) window._renderHomeTasks();
 }
 
 function _toggleAdminTiles(screenId) {
@@ -60,6 +59,7 @@ export function show(id) {
   document.getElementById(id).classList.add('active');
   if (id === 'home') renderHome();
   if (id === 'finca-home' || id === 'ops-home') _toggleAdminTiles(id);
+  if (id === 'finca-home' && window._renderHomeTasks) window._renderHomeTasks();
   window.scrollTo(0, 0);
 }
 
