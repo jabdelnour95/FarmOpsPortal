@@ -20,7 +20,14 @@ const full = { crop_id: 'c', area_id: 'a', bed_id: 'b', planting_id: 'p', qty: '
 
 test('unfilled order lines are skipped, incomplete rows are rejected', () => {
   assert.equal(harvestPayloadRows([full, { ...full, qty: '' }]).length, 1);
-  assert.throws(() => harvestPayloadRows([full, { ...full, bed_id: '' }]), /registro 2/);
+  assert.throws(() => harvestPayloadRows([full, { ...full, area_id: '' }]), /registro 2/);
   assert.throws(() => harvestPayloadRows([{ ...full, order_item_id: '', qty: '' }]), /registro 1/);
   assert.throws(() => harvestPayloadRows([{ ...full, qty: '' }]), /al menos un cultivo/);
+});
+
+test('bed and planting lot are optional', () => {
+  const [row] = harvestPayloadRows([{ ...full, bed_id: '', planting_id: '' }]);
+  assert.equal(row.bed_id, null);
+  assert.equal(row.planting_id, null);
+  assert.equal(row.area_id, 'a');
 });

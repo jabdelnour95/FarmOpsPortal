@@ -498,7 +498,7 @@ function _renderMaintBedRows() {
 // ─── HARVEST ROWS ──────────────────────────────────────────────────────────
 
 export function addHarvestRow() {
-  _harvestRows.push({ crop_id: '', area_id: '', subarea_id: '', bed_id: '', planting_id: '', qty: '', unit: '' });
+  _harvestRows.push({ crop_id: '', area_id: '', bed_id: '', planting_id: '', qty: '', unit: '' });
   _renderHarvestRows();
 }
 
@@ -559,7 +559,7 @@ function _renderHarvestRows() {
   const el = document.getElementById('harvest-rows');
   if (!el) return;
   if (!_harvestRows.length) {
-    el.innerHTML = `<div style="font-size:.75rem;font-family:sans-serif;color:var(--tm);font-style:italic;padding:.2rem 0;">Sin filas agregadas. Agregá una por cada canasta.</div>`;
+    el.innerHTML = `<div style="font-size:.75rem;font-family:sans-serif;color:var(--tm);font-style:italic;padding:.2rem 0;">Sin filas agregadas. Agregá una por cada cultivo cosechado.</div>`;
     return;
   }
   el.innerHTML = _harvestRows.map((row, i) => `
@@ -579,29 +579,13 @@ function _renderHarvestRows() {
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-bottom:.55rem;">
         <select style="background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
                        padding:.6rem .6rem;font-size:.8rem;font-family:sans-serif;color:var(--brown);outline:none;"
-                id="hr-area-${i}"
-                onchange="window._fhr(${i},'area_id',this.value); window._foodAreaChanged('hr-area-${i}','hr-sub-${i}','hr-bed-${i}')">
+                id="hr-area-${i}" onchange="window._fhr(${i},'area_id',this.value); window._foodHarvestAreaChanged(${i})">
           ${_areaOpts()}
         </select>
         <select style="background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
                        padding:.6rem .6rem;font-size:.8rem;font-family:sans-serif;color:var(--brown);outline:none;"
-                id="hr-sub-${i}"
-                onchange="window._fhr(${i},'subarea_id',this.value); window._foodSubareaChanged('hr-area-${i}','hr-sub-${i}','hr-bed-${i}')">
-          <option value="">— Seleccioná el área primero —</option>
-        </select>
-      </div>
-      <div class="fg" style="margin-bottom:.55rem;">
-        <select style="width:100%;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;
-                       padding:.6rem .6rem;font-size:.8rem;font-family:sans-serif;color:var(--brown);outline:none;"
-                id="hr-bed-${i}" onchange="window._fhr(${i},'bed_id',this.value); window._foodHarvestBedChanged(${i})">
-          <option value="">— Cama —</option>
-        </select>
-      </div>
-      <div class="fg" style="margin-bottom:.55rem;">
-        <label style="font-size:.7rem;">Lote de siembra</label>
-        <select style="width:100%;background:white;border:1px solid rgba(84,66,54,.2);border-radius:8px;padding:.6rem .6rem;font-size:.8rem;font-family:sans-serif;color:var(--brown);outline:none;"
-                id="hr-lot-${i}" onchange="window._foodHarvestLotChanged(${i},this.value)">
-          ${_lotOpts(row.bed_id, row.planting_id, row.crop_id)}
+                id="hr-bed-${i}" onchange="window._fhr(${i},'bed_id',this.value)">
+          <option value="">— Cama (opcional) —</option>
         </select>
       </div>
       <div style="display:flex;gap:.5rem;">
@@ -614,23 +598,17 @@ function _renderHarvestRows() {
                       padding:.6rem .5rem;font-size:.88rem;font-family:sans-serif;color:var(--brown);outline:none;"
                id="hr-unit-${i}" value="${row.unit}" readonly>
       </div>
-      ${row.order_item_id ? `<button type="button" class="add-row-btn" onclick="addHarvestOrigin(${i})">+ Otra cama para este cultivo</button>` : ''}
+      ${row.order_item_id ? `<button type="button" class="add-row-btn" onclick="addHarvestOrigin(${i})">+ Otra área o cama para este cultivo</button>` : ''}
     </div>`).join('');
   _harvestRows.forEach((row, i) => {
     const a = document.getElementById(`hr-area-${i}`);
     if (a && row.area_id) {
       a.value = row.area_id;
-      const s = document.getElementById(`hr-sub-${i}`);
-      if (s) {
-        s.innerHTML = _subareaOptsByArea(row.area_id);
-        if (row.subarea_id) s.value = row.subarea_id;
-      }
       const b = document.getElementById(`hr-bed-${i}`);
       if (b) {
-        b.innerHTML = _bedOptsByArea(row.area_id, row.subarea_id || '', '— Cama —');
+        b.innerHTML = _bedOptsByArea(row.area_id, '', '— Cama (opcional) —');
         if (row.bed_id) _ensureBedOption(`hr-bed-${i}`, row.bed_id);
       }
-      if (row.bed_id && !_activeLotsByBed.has(row.bed_id)) _activeLotsForBed(row.bed_id).then(() => _renderHarvestRows());
     }
     const cropEl = document.getElementById(`hr-crop-${i}`);
     if (cropEl && row.crop_id) cropEl.value = row.crop_id;
@@ -1793,25 +1771,12 @@ window._fpb = (i, key, val) => { if (_prepBedRows[i]) _prepBedRows[i][key] = val
 window._fab = (i, key, val) => { if (_applyBedRows[i])_applyBedRows[i][key]= val; };
 window._fhr = (i, key, val) => { if (_harvestRows[i]) _harvestRows[i][key] = val; };
 
-window._foodHarvestBedChanged = async (i) => {
+window._foodHarvestAreaChanged = (i) => {
   const row = _harvestRows[i];
-  if (!row?.bed_id) return;
-  row.planting_id = '';
-  await _activeLotsForBed(row.bed_id);
-  _renderHarvestRows();
-};
-
-window._foodHarvestLotChanged = (i, lotId) => {
-  const row = _harvestRows[i];
-  const lot = (_activeLotsByBed.get(row?.bed_id) || []).find(item => item.id === lotId);
   if (!row) return;
-  row.planting_id = lotId;
-  if (lot) {
-    row.crop_id = lot.crop_id;
-    const crop = (_cats?.crops || []).find(item => item.id === lot.crop_id);
-    if (crop?.harvest_unit) row.unit = crop.harvest_unit;
-    _renderHarvestRows();
-  }
+  row.bed_id = '';
+  const bed = document.getElementById(`hr-bed-${i}`);
+  if (bed) bed.innerHTML = _bedOptsByArea(row.area_id, '', '— Cama (opcional) —');
 };
 
 window._foodSetEstablishmentDue = () => {

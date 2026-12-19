@@ -53,14 +53,14 @@ export function harvestPayloadRows(rows) {
   const started = rows.filter(row => String(row.qty).trim() !== '' || (!row.order_item_id && row.crop_id));
   if (!started.length) throw new Error('Ingresá la cantidad cosechada de al menos un cultivo.');
   return started.map(row => {
-    if (!row.crop_id || !row.area_id || !row.bed_id || !row.planting_id || !(Number(row.qty) > 0)) {
-      throw new Error(`Completá área, cama, lote y cantidad en el registro ${rows.indexOf(row) + 1}.`);
+    if (!row.crop_id || !row.area_id || !(Number(row.qty) > 0)) {
+      throw new Error(`Completá cultivo, área y cantidad en el registro ${rows.indexOf(row) + 1}.`);
     }
     return {
       crop_id: row.crop_id,
       area_id: row.area_id,
-      bed_id: row.bed_id,
-      planting_id: row.planting_id,
+      bed_id: row.bed_id || null,
+      planting_id: row.planting_id || null,
       real_quantity: Number(row.qty),
       kitchen_order_item_id: row.order_item_id || null,
     };

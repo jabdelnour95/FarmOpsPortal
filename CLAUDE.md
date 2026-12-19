@@ -7,6 +7,7 @@ Este bloque tiene precedencia sobre el alcance histórico descrito más abajo.
 - Alcance: Producción de Alimentos, Biofábrica, tareas y flujo de Cocina. Solo Cocina Principal: sin selector de destino (los eventos los sirve la misma cocina).
 - Roles: `admin`, `field_worker`, `kitchen`. `kitchen` solo ve el flujo de pedidos; el Worker lo valida (`worker/access-policy.mjs`).
 - Disponibilidad: cualquier `field_worker` de Producción y los admins pueden crearla y editarla. Estados: abierta / cerrada.
+- Cosecha: área y cultivo obligatorios; cama y lote opcionales (el lote se enlaza solo si hay exactamente uno activo).
 - Pedido: se marca entregado cuando Finca guarda la cosecha. Sin registro de recepción ni de entrega aparte, y sin confirmación previa de cantidades.
 - Google Sheets es un espejo de solo lectura; Supabase sigue siendo la única fuente de verdad.
 - UX: una acción principal por vista, poco texto, controles grandes.

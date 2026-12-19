@@ -24,3 +24,7 @@ En este orden. Los pasos 1 a 3 conviene hacerlos seguidos: la app publicada no e
 
 6. Probar con datos reales: una persona de Finca guarda la disponibilidad, Cocina pide, Finca registra la cosecha del pedido y se revisa que el pedido quede «Entregada» o «Entregada parcial».
 7. Seguir `Docs/GOOGLE_SHEETS_SYNC.md`.
+
+## Cosecha con cama y lote opcionales (18-dic-2026)
+
+Ejecutar `Docs/finca_cocina_cosecha_flexible.sql` en el SQL Editor **antes** de publicar el frontend: permite guardar cosechas sin cama y enlaza el lote solo cuando hay exactamente un lote activo de ese cultivo en la cama (o, sin cama, en el área). El Worker no cambia.
