@@ -16,7 +16,7 @@ import { openFood, openFoodForm, submitFoodForm,
          addApplyBedRow, removeApplyBedRow,
          addMaintBedRow, removeMaintBedRow,
          addHarvestRow, removeHarvestRow, addHarvestOrigin, selectHarvestOrder,
-         openHarvestForOrder, loadAvailabilityWeek,
+         loadAvailabilityWeek,
          openPlantingTracking, openPlantingLotAction, openPlantingLotDetail, submitPlantingLotAction,
          openCropCatalog, openCropEditor, submitCropEdit } from './modules/food.js';
 import { openKitchen, openKitchenOrderForm, renderKitchenOrderItems, submitKitchenOrder, setKitchenOrderStatus } from './modules/kitchen.js';
@@ -51,7 +51,7 @@ Object.assign(window, {
   addPlantingBedRow, removePlantingBedRow,
   addApplyBedRow, removeApplyBedRow,
   addMaintBedRow, removeMaintBedRow,
-  addHarvestRow, removeHarvestRow, addHarvestOrigin, selectHarvestOrder, openHarvestForOrder, loadAvailabilityWeek,
+  addHarvestRow, removeHarvestRow, addHarvestOrigin, selectHarvestOrder, loadAvailabilityWeek,
   openKitchen, openKitchenOrderForm, renderKitchenOrderItems, submitKitchenOrder, setKitchenOrderStatus,
   openPlantingTracking, openPlantingLotAction, openPlantingLotDetail, submitPlantingLotAction,
   openCropCatalog, openCropEditor, submitCropEdit,

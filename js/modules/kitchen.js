@@ -1,7 +1,6 @@
 import { state } from './state.js';
 import { authenticatedFetch } from './auth.js';
 import { show } from './navigation.js';
-import { openHarvestForOrder } from './food.js';
 import { ORDER_STATUS_LABEL, escapeHtml, formatDate, isActiveOrder, nextMonday, orderLines } from './kitchen-utils.mjs';
 
 const API = 'https://tierramor-api.jabdelnour95.workers.dev';
@@ -25,7 +24,6 @@ async function _api(path, method = 'GET', body = null) {
 
 const _role = () => state.currentUser?.profile?.role;
 const _canOrder = () => _role() === 'kitchen' || _role() === 'admin';
-const _canHarvest = () => _role() === 'field_worker' || _role() === 'admin';
 
 export async function openKitchen(from = _from) {
   _from = from;
@@ -52,10 +50,6 @@ function _orderCard(order) {
   const extras = (order.harvests || []).filter(h => !h.kitchen_order_item_id)
     .map(h => `<div style="font-size:.75rem;font-family:sans-serif;color:var(--tm);">Extra: ${escapeHtml(h.crops?.name)} ${Number(h.real_quantity)} ${escapeHtml(h.unit)}</div>`).join('');
   const buttons = [];
-  if (_canHarvest() && isActiveOrder(order)) {
-    buttons.push(`<button class="btn-sub" onclick="openHarvestForOrder('${order.id}')">Registrar cosecha</button>`);
-    if (order.status === 'pendiente') buttons.push(`<button class="add-row-btn" onclick="setKitchenOrderStatus('${order.id}','en_cosecha')">Avisar que ya se está cosechando</button>`);
-  }
   if (_canOrder() && order.status === 'pendiente') {
     buttons.push(`<button class="add-row-btn" onclick="setKitchenOrderStatus('${order.id}','cancelada')">Cancelar pedido</button>`);
   }

@@ -33,7 +33,6 @@ let _availCurrent = null; // lista guardada de la semana elegida: { id, version 
 let _availLoad = 0;
 let _harvestOrders = [];
 let _harvestOrderId = '';
-let _presetOrderId = '';
 let _harvestKey = null;
 let _harvestSignature = '';
 
@@ -509,17 +508,9 @@ export function addHarvestOrigin(idx) {
   _renderHarvestRows();
 }
 
-export async function openHarvestForOrder(orderId) {
-  _presetOrderId = orderId;
-  await openFoodForm('cosecha');
-  document.getElementById('fs-back').onclick = () => window.openKitchen();
-}
-
 async function _loadHarvestOrders() {
   const select = document.getElementById('f-order');
   if (!select) return;
-  const preset = _presetOrderId;
-  _presetOrderId = '';
   try {
     _harvestOrders = (await _api('/api/food/kitchen-orders')).filter(isActiveOrder)
       .sort((a, b) => String(a.delivery_date).localeCompare(String(b.delivery_date)));
@@ -527,12 +518,37 @@ async function _loadHarvestOrders() {
     select.innerHTML = '<option value="">No se pudieron cargar los pedidos</option>';
     return;
   }
-  select.innerHTML = '<option value="">— Sin pedido —</option>' + _harvestOrders.map(order =>
+  select.innerHTML = '<option value="">— Cosecha sin pedido —</option>' + _harvestOrders.map(order =>
     `<option value="${order.id}">Entrega ${formatDate(order.delivery_date)}: ${escapeHtml(orderLines(order).map(l => l.crop).join(', '))}</option>`).join('');
-  if (preset) {
-    select.value = preset;
-    selectHarvestOrder(preset);
+  const note = document.getElementById('harvest-order-note');
+  if (note && _harvestOrders.length) {
+    note.textContent = `Hay ${_harvestOrders.length} pedido${_harvestOrders.length === 1 ? '' : 's'} de Cocina por atender. Elegí uno para cargar sus cultivos.`;
   }
+}
+
+window._foodOrderInHarvest = async () => {
+  const order = _harvestOrders.find(o => o.id === _harvestOrderId);
+  const btn = document.getElementById('harvest-order-start');
+  if (!order || !btn) return;
+  btn.disabled = true;
+  try {
+    await _api(`/api/food/kitchen-orders/${order.id}/status`, 'PATCH', { status: 'en_cosecha' });
+    order.status = 'en_cosecha';
+    _renderHarvestOrderAction();
+  } catch (e) {
+    btn.disabled = false;
+    window.alert(e.message);
+  }
+};
+
+function _renderHarvestOrderAction() {
+  const el = document.getElementById('harvest-order-action');
+  if (!el) return;
+  const order = _harvestOrders.find(o => o.id === _harvestOrderId);
+  if (!order) { el.innerHTML = ''; return; }
+  el.innerHTML = order.status === 'pendiente'
+    ? '<button type="button" id="harvest-order-start" class="add-row-btn" onclick="_foodOrderInHarvest()">Avisar a Cocina que ya se está cosechando</button>'
+    : '<div class="doc-note">Cocina ya ve este pedido como «En cosecha».</div>';
 }
 
 export function selectHarvestOrder(orderId) {
@@ -548,6 +564,7 @@ export function selectHarvestOrder(orderId) {
     : [];
   if (!order) addHarvestRow();
   else _renderHarvestRows();
+  _renderHarvestOrderAction();
 }
 
 export function removeHarvestRow(idx) {
@@ -983,7 +1000,9 @@ const FORMS = {
     build: () => `
       <div class="fg"><label>Fecha de cosecha</label><input type="date" id="f-fecha"></div>
       ${_editing ? '' : `<div class="fg"><label>Pedido de Cocina</label>
-        <select id="f-order" onchange="selectHarvestOrder(this.value)"><option value="">Cargando pedidos...</option></select></div>`}
+        <select id="f-order" onchange="selectHarvestOrder(this.value)"><option value="">Cargando pedidos...</option></select>
+        <div id="harvest-order-note" class="doc-note" style="margin-top:.4rem;"></div>
+        <div id="harvest-order-action"></div></div>`}
       <div class="fg">
         <label>Cosechado (ya lavado y pesado)</label>
         <div id="harvest-rows" style="margin-top:.4rem;"></div>

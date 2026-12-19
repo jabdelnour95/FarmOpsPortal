@@ -192,6 +192,7 @@ body{font-family:'Cormorant',Georgia,serif;background:var(--cream);color:var(--b
 .cs p{color:var(--tm);font-size:.8rem;font-family:sans-serif;line-height:1.6;}
 .doc-viewer{background:white;border:1px solid rgba(84,66,54,.1);border-radius:12px;padding:1.2rem;font-family:sans-serif;}
 .doc-note{background:rgba(153,92,68,.07);border-left:3px solid var(--clay);padding:.5rem .75rem;border-radius:0 6px 6px 0;font-size:.73rem;color:var(--plum);font-family:sans-serif;line-height:1.4;margin:.5rem 0;}
+.doc-note:empty{display:none;}
 .crit-box{background:rgba(118,114,78,.08);border:1px solid rgba(118,114,78,.2);border-radius:10px;padding:.9rem;margin-top:.5rem;}
 .crit-box .crit-lbl{font-size:.68rem;text-transform:uppercase;letter-spacing:.1em;color:var(--green);font-family:sans-serif;margin-bottom:.6rem;}
 .crit-row{font-size:.76rem;font-family:sans-serif;color:var(--brown);padding:.25rem 0;border-bottom:1px solid rgba(118,114,78,.15);}
@@ -337,12 +338,6 @@ body{font-family:'Cormorant',Georgia,serif;background:var(--cream);color:var(--b
       <div class="gcard" onclick="openFoodForm('cosecha')">
         <div class="ct">🌾 Cosecha</div>
         <div class="cd">Registrar pesos en área de pesado</div>
-      </div>
-    </div>
-    <div style="margin-top:.65rem;">
-      <div class="gcard" onclick="openKitchen('food-screen')">
-        <div class="ct">📦 Pedidos de Cocina</div>
-        <div class="cd">Ver qué pidió Cocina y registrar la cosecha</div>
       </div>
     </div>
     <div id="food-admin-tools" style="display:none;">
