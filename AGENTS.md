@@ -1,6 +1,6 @@
 # AGENTS.md / CLAUDE.md — Tierramor Ops Portal
 
-## Finca y Cocina — decisiones vigentes (17 de diciembre de 2026)
+## Finca y Cocina — decisiones vigentes (18 de diciembre de 2026)
 
 Este bloque tiene precedencia sobre el alcance histórico descrito más abajo.
 
@@ -8,14 +8,19 @@ Este bloque tiene precedencia sobre el alcance histórico descrito más abajo.
 - Roles: `admin`, `field_worker`, `kitchen`. `kitchen` solo ve el flujo de pedidos; el Worker lo valida (`worker/access-policy.mjs`).
 - Disponibilidad: cualquier `field_worker` de Producción y los admins pueden crearla y editarla. Estados: abierta / cerrada.
 - Cosecha: área y cultivo obligatorios; cama y lote opcionales (el lote se enlaza solo si hay exactamente uno activo).
-- Pedido: se marca entregado cuando Finca guarda la cosecha. Sin registro de recepción ni de entrega aparte, y sin confirmación previa de cantidades.
+- Dónde se hace cada cosa: Cocina solo hace el pedido y ve su estado (módulo Cocina). La cosecha se registra únicamente en Producción de Alimentos → Cosecha, donde el primer campo lista los pedidos por atender y carga sus cultivos. Ahí también está el aviso «ya se está cosechando» (estado `en_cosecha`).
+- Pedido: se marca entregado (o parcial) cuando Finca guarda la cosecha. Sin registro de recepción ni de entrega aparte, y sin confirmación previa de cantidades.
 - Google Sheets es un espejo de solo lectura; Supabase sigue siendo la única fuente de verdad.
 - UX: una acción principal por vista, poco texto, controles grandes.
 - El frontend está publicado en GitHub Pages desde `main`: un push a `main` sale a producción. Publicar primero el Worker y después el frontend.
 - El repo es público: no commitear credenciales, exportaciones ni datos de personas.
 - Vivero se gestiona en su app aparte: tile oculto y el Worker solo lo lee.
+- Las tareas asignadas («Mis tareas pendientes» / Centro de tareas) se muestran solo dentro de la pantalla Finca, no en el menú principal.
+- Al publicar: GitHub Pages cachea cada archivo hasta 10 minutos; si algo publicado «no cambia», recargar sin caché (Ctrl+Shift+R) antes de buscar un bug.
+- HTML generado con `onclick="..."`: nunca anidar comillas dobles dentro del atributo (usar comillas simples); así se rompió el tile de Cocina una vez.
 
-Estado (18-dic-2026): flujo Disponibilidad → Pedido → Cosecha y sincronización con Sheets publicados en `main`. Migración `Docs/finca_cocina.sql` aplicada y Worker desplegado (cuenta de Cloudflare del correo personal de Javier, no la de Tierramor). Cuentas de Cocina y Sheet configurados. Las tareas asignadas se muestran solo dentro de Finca. Pendiente: reemplazar la clave `service_role` legacy del Worker antes de que Supabase la retire.
+Estado (18-dic-2026): flujo Disponibilidad → Pedido → Cosecha y sincronización con Sheets publicados en `main` y probados con datos reales. Migraciones aplicadas en Supabase: `Docs/finca_cocina.sql` y `Docs/finca_cocina_cosecha_flexible.sql`. Worker desplegado con wrangler desde la cuenta de Cloudflare del correo personal de Javier (no la de Tierramor: con otra cuenta el deploy falla). Cuentas de Cocina (rol `kitchen`) y de la coordinadora (rol `admin`) creadas; Sheet configurado.
+Pendiente: (1) borrar los registros de prueba (disponibilidad, pedidos, cosechas y facturas) antes del uso real; (2) reemplazar la clave `service_role` legacy del Worker antes de que Supabase la retire; (3) borrar `crear-usuarios.ps1` de la carpeta vieja (tiene contraseñas en texto plano); (4) cargar lotes de siembra y camas reales para recuperar trazabilidad (hoy la cosecha funciona sin ellas).
 
 ---
 
