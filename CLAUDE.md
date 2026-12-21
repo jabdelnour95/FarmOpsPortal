@@ -21,7 +21,8 @@ Este bloque tiene precedencia sobre el alcance histórico descrito más abajo.
 
 Estado (18-dic-2026): flujo Disponibilidad → Pedido → Cosecha y sincronización con Sheets publicados en `main` y probados con datos reales. Migraciones aplicadas en Supabase: `Docs/finca_cocina.sql` y `Docs/finca_cocina_cosecha_flexible.sql`. Worker desplegado con wrangler desde la cuenta de Cloudflare del correo personal de Javier (no la de Tierramor: con otra cuenta el deploy falla). Cuentas de Cocina (rol `kitchen`) y de la coordinadora (rol `admin`) creadas; Sheet configurado.
 Hecho (21-dic-2026): registros de prueba borrados (`Docs/limpiar_datos_prueba.sql`); el Worker ya usa una clave `sb_secret_` nueva (`sbHeaders()` solo manda `apikey` si la clave empieza con `sb_`). Nota: `wrangler secret put` hay que correrlo en una terminal normal, no con `!` (no pide el valor y guarda vacío), y pegar con clic derecho o Shift+Insert (Ctrl+V guarda un carácter invisible).
-Pendiente: (1) deshabilitar las claves legacy en Supabase (API Keys → Legacy) tras confirmar que todo funciona; (2) borrar `crear-usuarios.ps1` de la carpeta vieja (tiene contraseñas en texto plano); (3) cargar lotes de siembra y camas reales para recuperar trazabilidad (hoy la cosecha funciona sin ellas).
+Claves legacy de Supabase deshabilitadas (21-dic-2026); lecturas probadas. Falta probar una escritura (disponibilidad/pedido/cosecha) y la sincronización con Sheets con la clave nueva.
+Pendiente: (1) borrar `crear-usuarios.ps1` de la carpeta vieja (tiene contraseñas en texto plano); (2) cargar lotes de siembra y camas reales para recuperar trazabilidad (hoy la cosecha funciona sin ellas).
 
 ---
 
