@@ -126,6 +126,8 @@ async function validateJWT(request, env) {
 // ─── SUPABASE HELPERS ──────────────────────────────────────────────────────
 
 function sbHeaders(env) {
+  // New-style sb_secret_ keys are not JWTs, so they go only in apikey; legacy service_role JWTs also need Authorization.
+  if (env.SUPABASE_SERVICE_KEY.startsWith('sb_')) return { apikey: env.SUPABASE_SERVICE_KEY };
   return {
     apikey: env.SUPABASE_SERVICE_KEY,
     Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`,
